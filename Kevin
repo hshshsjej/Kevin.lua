@@ -1,0 +1,1254 @@
+--[[
+       [ KEVIN REDEEMER - DELTA MOBILE ]
+]]
+
+local Players           = game:GetService("Players")
+local RunService        = game:GetService("RunService")
+local UserInputService  = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService      = game:GetService("TweenService")
+local Workspace         = game:GetService("Workspace")
+
+local player    = Players.LocalPlayer or Players:GetPropertyChangedSignal("LocalPlayer"):Wait() and Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui", 15)
+
+--=====================================================================
+-- STATE
+--=====================================================================
+local running        = false
+local autoOn         = true
+local wordsValues    = {1, 2, 3, 4}
+local wordsIndex     = 3
+local spamRedeemOn   = false
+local riddleSolverOn = false
+local retypeOn       = false
+
+local _seen          = {}
+local _capturedParts = {}
+local _lastBox       = nil
+local _submitting    = false
+
+local autoBuyEnabled       = false
+local autoBuyPrompts       = {}
+local autoBuyAccum         = 0
+local autoBuyLastFired     = nil
+local autoBuyLastFiredTime = 0
+
+local anchorEnabled  = false
+local anchorAccum    = 0
+local ragdollEnabled = false
+
+local _redeemStatus       = nil
+local _redeemPendingCode  = nil
+local _redeemOriginalCode = nil
+local _redeemStartTime    = 0
+
+local SUCCESS_PATTERNS = {
+    "successfully redeemed","redeemed successfully","code redeemed",
+    "code has been redeemed","code accepted","code activated","code is valid",
+    "valid code","you redeemed","you have redeemed","success!","reward claimed","you got the",
+}
+local FAIL_PATTERNS = {
+    "invalid code","code is invalid","code invalid","code is not valid","not a valid code",
+    "expired code","code expired","code has expired","code is expired",
+    "already redeemed","already used","already been used","already been redeemed",
+    "you already used","you already redeemed","unknown code","code not found",
+    "code doesn't exist","code does not exist","wrong code","incorrect code","code is incorrect",
+}
+
+local function getWordCount() return wordsValues[wordsIndex] end
+
+--=====================================================================
+-- BUILD MAIN GUI
+--=====================================================================
+local function getGuiParent()
+    if type(gethui) == "function" then
+        local ok, res = pcall(gethui)
+        if ok and typeof(res) == "Instance" then return res end
+    end
+    local ok, cg = pcall(function() return game:GetService("CoreGui") end)
+    if ok and cg then
+        local testOk = pcall(function()
+            local probe = Instance.new("Folder")
+            probe.Parent = cg
+            probe:Destroy()
+        end)
+        if testOk then return cg end
+    end
+    return playerGui
+end
+
+local parent = getGuiParent()
+for _, target in ipairs({parent, playerGui}) do
+    if target then
+        local old = target:FindFirstChild("kevin_redeemer_ui")
+        if old then pcall(function() old:Destroy() end) end
+    end
+end
+
+local G = {}
+
+G.kevin_redeemer_ui = Instance.new("ScreenGui")
+G.kevin_redeemer_ui.Name = "kevin_redeemer_ui"
+G.kevin_redeemer_ui.ResetOnSpawn = false
+G.kevin_redeemer_ui.DisplayOrder = 100
+G.kevin_redeemer_ui.IgnoreGuiInset = true
+G.kevin_redeemer_ui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+G.kevin_redeemer_ui.Enabled = true
+
+G.KevinRedeemer = Instance.new("Frame")
+G.KevinRedeemer.Name = "KevinRedeemer"
+G.KevinRedeemer.BackgroundTransparency = 1
+G.KevinRedeemer.Position = UDim2.new(0, 20, 0, 90)
+G.KevinRedeemer.Size = UDim2.new(0, 330, 0, 420)
+G.KevinRedeemer.ZIndex = 13
+G.KevinRedeemer.Parent = G.kevin_redeemer_ui
+
+G.Panel = Instance.new("Frame")
+G.Panel.Name = "Panel"
+G.Panel.BackgroundColor3 = Color3.fromRGB(10, 14, 13)
+G.Panel.ClipsDescendants = true
+G.Panel.Position = UDim2.new(0, 3, 0, 3)
+G.Panel.Size = UDim2.new(1, -6, 1, -6)
+G.Panel.Parent = G.KevinRedeemer
+
+local panelC = Instance.new("UICorner"); panelC.CornerRadius = UDim.new(0, 18); panelC.Parent = G.Panel
+local panelStroke = Instance.new("UIStroke")
+panelStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+panelStroke.Color = Color3.fromRGB(104, 255, 154)
+panelStroke.Thickness = 1.5
+panelStroke.Transparency = 0.25
+panelStroke.Parent = G.Panel
+
+--=====================================================================
+-- HEADER
+--=====================================================================
+local dragHandle = Instance.new("TextButton")
+dragHandle.Name = "DragHandle"
+dragHandle.BackgroundTransparency = 1
+dragHandle.Size = UDim2.new(1, 0, 0, 56)
+dragHandle.ZIndex = 2
+dragHandle.AutoButtonColor = false
+dragHandle.Text = ""
+dragHandle.Parent = G.Panel
+
+local logo = Instance.new("Frame")
+logo.Name = "RedeemerLogo"
+logo.BackgroundColor3 = Color3.fromRGB(18, 28, 23)
+logo.BorderSizePixel = 0
+logo.Position = UDim2.new(0, 12, 0, 11)
+logo.Size = UDim2.new(0, 34, 0, 34)
+logo.ZIndex = 3
+logo.Parent = G.Panel
+local logoC = Instance.new("UICorner"); logoC.CornerRadius = UDim.new(0, 8); logoC.Parent = logo
+local logoS = Instance.new("UIStroke")
+logoS.Color = Color3.fromRGB(104, 255, 154)
+logoS.Thickness = 1.2
+logoS.Parent = logo
+
+local logoTxt = Instance.new("TextLabel")
+logoTxt.BackgroundTransparency = 1
+logoTxt.Size = UDim2.new(1, 0, 1, 0)
+logoTxt.Font = Enum.Font.GothamBold
+logoTxt.Text = "K"
+logoTxt.TextColor3 = Color3.fromRGB(104, 255, 154)
+logoTxt.TextSize = 18
+logoTxt.ZIndex = 4
+logoTxt.Parent = logo
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.BackgroundTransparency = 1
+titleLbl.Position = UDim2.new(0, 54, 0, 12)
+titleLbl.Size = UDim2.new(1, -185, 0, 16)
+titleLbl.ZIndex = 3
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.Text = "Kevin redeemer"
+titleLbl.TextColor3 = Color3.fromRGB(234, 255, 242)
+titleLbl.TextSize = 13
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.Parent = G.Panel
+
+local subLbl = Instance.new("TextLabel")
+subLbl.BackgroundTransparency = 1
+subLbl.Position = UDim2.new(0, 54, 0, 29)
+subLbl.Size = UDim2.new(1, -185, 0, 13)
+subLbl.ZIndex = 3
+subLbl.Font = Enum.Font.GothamSemibold
+subLbl.Text = "KEVIN REDEEMER"
+subLbl.TextColor3 = Color3.fromRGB(104, 142, 120)
+subLbl.TextSize = 10
+subLbl.TextXAlignment = Enum.TextXAlignment.Left
+subLbl.Parent = G.Panel
+
+local minimizeBtn = Instance.new("TextButton")
+minimizeBtn.Name = "MinimizeButton"
+minimizeBtn.BackgroundColor3 = Color3.fromRGB(22, 34, 28)
+minimizeBtn.Position = UDim2.new(1, -40, 0, 14)
+minimizeBtn.Size = UDim2.new(0, 28, 0, 28)
+minimizeBtn.ZIndex = 5
+minimizeBtn.AutoButtonColor = false
+minimizeBtn.Font = Enum.Font.GothamBold
+minimizeBtn.Text = "-"
+minimizeBtn.TextColor3 = Color3.fromRGB(234, 255, 242)
+minimizeBtn.TextSize = 16
+minimizeBtn.Parent = G.Panel
+local minC = Instance.new("UICorner"); minC.CornerRadius = UDim.new(0, 8); minC.Parent = minimizeBtn
+
+--=====================================================================
+-- BODY
+--=====================================================================
+local windowBody = Instance.new("Frame")
+windowBody.Name = "WindowBody"
+windowBody.BackgroundTransparency = 1
+windowBody.Size = UDim2.new(1, 0, 1, 0)
+windowBody.ZIndex = 3
+windowBody.Parent = G.Panel
+
+local statusBar = Instance.new("Frame")
+statusBar.BackgroundColor3 = Color3.fromRGB(18, 26, 22)
+statusBar.Position = UDim2.new(0, 12, 0, 56)
+statusBar.Size = UDim2.new(1, -24, 0, 24)
+statusBar.ZIndex = 3
+statusBar.Parent = windowBody
+local statusC = Instance.new("UICorner"); statusC.CornerRadius = UDim.new(0, 8); statusC.Parent = statusBar
+
+local statusReady = Instance.new("TextLabel")
+statusReady.BackgroundTransparency = 1
+statusReady.Position = UDim2.new(0, 8, 0, 0)
+statusReady.Size = UDim2.new(0.45, 0, 1, 0)
+statusReady.Font = Enum.Font.GothamMedium
+statusReady.Text = "● Ready"
+statusReady.TextColor3 = Color3.fromRGB(104, 255, 154)
+statusReady.TextSize = 11
+statusReady.TextXAlignment = Enum.TextXAlignment.Left
+statusReady.Parent = statusBar
+
+local fpsStatus = Instance.new("TextLabel")
+fpsStatus.BackgroundTransparency = 1
+fpsStatus.Position = UDim2.new(0.55, -8, 0, 0)
+fpsStatus.Size = UDim2.new(0.45, 0, 1, 0)
+fpsStatus.Font = Enum.Font.GothamMedium
+fpsStatus.Text = "60 fps"
+fpsStatus.TextColor3 = Color3.fromRGB(168, 201, 182)
+fpsStatus.TextSize = 11
+fpsStatus.TextXAlignment = Enum.TextXAlignment.Right
+fpsStatus.Parent = statusBar
+
+task.spawn(function()
+    local fpsCounter = 0
+    local lastT = os.clock()
+    RunService.RenderStepped:Connect(function()
+        fpsCounter = fpsCounter + 1
+        if os.clock() - lastT >= 1 then
+            fpsStatus.Text = tostring(fpsCounter) .. " fps"
+            fpsCounter = 0
+            lastT = os.clock()
+        end
+    end)
+end)
+
+local nav = Instance.new("Frame")
+nav.Name = "Navigation"
+nav.BackgroundColor3 = Color3.fromRGB(6, 9, 8)
+nav.BorderSizePixel = 0
+nav.Position = UDim2.new(0, 12, 0, 86)
+nav.Size = UDim2.new(1, -24, 0, 34)
+nav.ZIndex = 5
+nav.Parent = windowBody
+local navC = Instance.new("UICorner"); navC.CornerRadius = UDim.new(0, 10); navC.Parent = nav
+
+local mainTab = Instance.new("TextButton")
+mainTab.Name = "MainTab"
+mainTab.BackgroundColor3 = Color3.fromRGB(104, 255, 154)
+mainTab.BackgroundTransparency = 0.80
+mainTab.BorderSizePixel = 0
+mainTab.Position = UDim2.new(0, 4, 0, 4)
+mainTab.Size = UDim2.new(0.5, -6, 1, -8)
+mainTab.ZIndex = 6
+mainTab.AutoButtonColor = false
+mainTab.Font = Enum.Font.GothamSemibold
+mainTab.Text = "Main"
+mainTab.TextColor3 = Color3.fromRGB(234, 255, 242)
+mainTab.TextSize = 12
+mainTab.Parent = nav
+local mainTabC = Instance.new("UICorner"); mainTabC.CornerRadius = UDim.new(0, 8); mainTabC.Parent = mainTab
+
+local settingsTab = Instance.new("TextButton")
+settingsTab.Name = "SettingsTab"
+settingsTab.BackgroundColor3 = Color3.fromRGB(104, 255, 154)
+settingsTab.BackgroundTransparency = 1
+settingsTab.BorderSizePixel = 0
+settingsTab.Position = UDim2.new(0.5, 2, 0, 4)
+settingsTab.Size = UDim2.new(0.5, -6, 1, -8)
+settingsTab.ZIndex = 6
+settingsTab.AutoButtonColor = false
+settingsTab.Font = Enum.Font.GothamSemibold
+settingsTab.Text = "Settings"
+settingsTab.TextColor3 = Color3.fromRGB(168, 201, 182)
+settingsTab.TextSize = 12
+settingsTab.Parent = nav
+local settingsTabC = Instance.new("UICorner"); settingsTabC.CornerRadius = UDim.new(0, 8); settingsTabC.Parent = settingsTab
+
+local contentFrame = Instance.new("Frame")
+contentFrame.BackgroundTransparency = 1
+contentFrame.ClipsDescendants = true
+contentFrame.Position = UDim2.new(0, 12, 0, 126)
+contentFrame.Size = UDim2.new(1, -24, 1, -136)
+contentFrame.ZIndex = 3
+contentFrame.Parent = windowBody
+
+--=====================================================================
+-- MAIN PAGE
+--=====================================================================
+local codes = Instance.new("ScrollingFrame")
+codes.Name = "Codes"
+codes.BackgroundTransparency = 1
+codes.BorderSizePixel = 0
+codes.Size = UDim2.new(1, 0, 1, 0)
+codes.AutomaticCanvasSize = Enum.AutomaticSize.Y
+codes.CanvasSize = UDim2.new(0, 0, 0, 0)
+codes.ScrollBarImageColor3 = Color3.fromRGB(104, 255, 154)
+codes.ScrollBarThickness = 3
+codes.ScrollingDirection = Enum.ScrollingDirection.Y
+codes.Parent = contentFrame
+
+local codesLayout = Instance.new("UIListLayout")
+codesLayout.Padding = UDim.new(0, 6)
+codesLayout.SortOrder = Enum.SortOrder.LayoutOrder
+codesLayout.Parent = codes
+
+local feedCard = Instance.new("Frame")
+feedCard.Name = "GlassCard"
+feedCard.BackgroundColor3 = Color3.fromRGB(16, 23, 20)
+feedCard.LayoutOrder = 2
+feedCard.Size = UDim2.new(1, 0, 0, 175)
+feedCard.Parent = codes
+local fcC = Instance.new("UICorner"); fcC.CornerRadius = UDim.new(0, 12); fcC.Parent = feedCard
+local fcS = Instance.new("UIStroke")
+fcS.Color = Color3.fromRGB(104, 255, 154)
+fcS.Thickness = 1
+fcS.Transparency = 0.5
+fcS.Parent = feedCard
+
+local feedTitle = Instance.new("TextLabel")
+feedTitle.BackgroundTransparency = 1
+feedTitle.Position = UDim2.new(0, 12, 0, 8)
+feedTitle.Size = UDim2.new(0, 120, 0, 18)
+feedTitle.Font = Enum.Font.GothamSemibold
+feedTitle.Text = "Code feed"
+feedTitle.TextColor3 = Color3.fromRGB(234, 255, 242)
+feedTitle.TextSize = 12
+feedTitle.TextXAlignment = Enum.TextXAlignment.Left
+feedTitle.Parent = feedCard
+
+local clearBtn = Instance.new("TextButton")
+clearBtn.AnchorPoint = Vector2.new(1, 0)
+clearBtn.BackgroundColor3 = Color3.fromRGB(24, 36, 30)
+clearBtn.Position = UDim2.new(1, -8, 0, 6)
+clearBtn.Size = UDim2.new(0, 54, 0, 24)
+clearBtn.ZIndex = 6
+clearBtn.AutoButtonColor = false
+clearBtn.Font = Enum.Font.GothamSemibold
+clearBtn.Text = "Clear"
+clearBtn.TextColor3 = Color3.fromRGB(168, 201, 182)
+clearBtn.TextSize = 11
+clearBtn.Parent = feedCard
+local clearBtnC = Instance.new("UICorner"); clearBtnC.CornerRadius = UDim.new(0, 8); clearBtnC.Parent = clearBtn
+
+local waitingLbl = Instance.new("TextLabel")
+waitingLbl.Name = "WaitingForCodes"
+waitingLbl.BackgroundTransparency = 1
+waitingLbl.Position = UDim2.new(0, 12, 0, 32)
+waitingLbl.Size = UDim2.new(1, -24, 0, 16)
+waitingLbl.Font = Enum.Font.Code
+waitingLbl.Text = "waiting for codes..."
+waitingLbl.TextColor3 = Color3.fromRGB(104, 255, 154)
+waitingLbl.TextSize = 12
+waitingLbl.TextXAlignment = Enum.TextXAlignment.Left
+waitingLbl.Parent = feedCard
+
+local console = Instance.new("ScrollingFrame")
+console.Name = "Console"
+console.Active = true
+console.BackgroundTransparency = 1
+console.BorderSizePixel = 0
+console.Position = UDim2.new(0, 12, 0, 52)
+console.Size = UDim2.new(1, -24, 1, -58)
+console.AutomaticCanvasSize = Enum.AutomaticSize.Y
+console.CanvasSize = UDim2.new(0, 0, 0, 0)
+console.ScrollBarImageColor3 = Color3.fromRGB(104, 142, 120)
+console.ScrollBarThickness = 3
+console.ScrollingDirection = Enum.ScrollingDirection.Y
+console.Parent = feedCard
+
+local consoleOutput = Instance.new("TextLabel")
+consoleOutput.Name = "ConsoleOutput"
+consoleOutput.AutomaticSize = Enum.AutomaticSize.Y
+consoleOutput.BackgroundTransparency = 1
+consoleOutput.Size = UDim2.new(1, -6, 0, 0)
+consoleOutput.Font = Enum.Font.Code
+consoleOutput.Text = ""
+consoleOutput.TextColor3 = Color3.fromRGB(168, 201, 182)
+consoleOutput.TextSize = 12
+consoleOutput.TextWrapped = true
+consoleOutput.TextXAlignment = Enum.TextXAlignment.Left
+consoleOutput.TextYAlignment = Enum.TextYAlignment.Top
+consoleOutput.Parent = console
+
+clearBtn.MouseButton1Click:Connect(function()
+    consoleOutput.Text = ""
+end)
+
+local function logFeed(text)
+    local timeStr = os.date("%H:%M:%S")
+    consoleOutput.Text = consoleOutput.Text .. "[" .. timeStr .. "] " .. text .. "\n"
+end
+
+--=====================================================================
+-- TOGGLE HELPER
+--=====================================================================
+local function makeToggleCard(order, titleText, initialState, onToggle)
+    local card = Instance.new("Frame")
+    card.Name = "GlassCard"
+    card.BackgroundColor3 = Color3.fromRGB(16, 23, 20)
+    card.LayoutOrder = order
+    card.Size = UDim2.new(1, 0, 0, 42)
+    card.Parent = codes
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 12); c.Parent = card
+    local s = Instance.new("UIStroke")
+    s.Color = Color3.fromRGB(104, 255, 154)
+    s.Thickness = 1
+    s.Transparency = 0.55
+    s.Parent = card
+
+    local lbl = Instance.new("TextLabel")
+    lbl.BackgroundTransparency = 1
+    lbl.Position = UDim2.new(0, 12, 0, 0)
+    lbl.Size = UDim2.new(1, -74, 1, 0)
+    lbl.Font = Enum.Font.GothamSemibold
+    lbl.Text = titleText
+    lbl.TextColor3 = Color3.fromRGB(234, 255, 242)
+    lbl.TextSize = 12
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = card
+
+    local track = Instance.new("Frame")
+    track.AnchorPoint = Vector2.new(1, 0.5)
+    track.BackgroundColor3 = initialState and Color3.fromRGB(24, 60, 40) or Color3.fromRGB(22, 28, 25)
+    track.Position = UDim2.new(1, -12, 0.5, 0)
+    track.Size = UDim2.new(0, 42, 0, 22)
+    track.Parent = card
+    local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(1, 0); tc.Parent = track
+
+    local knob = Instance.new("Frame")
+    knob.AnchorPoint = Vector2.new(0, 0.5)
+    knob.BackgroundColor3 = initialState and Color3.fromRGB(104, 255, 154) or Color3.fromRGB(104, 142, 120)
+    knob.Position = initialState and UDim2.new(1, -19, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+    knob.Size = UDim2.new(0, 16, 0, 16)
+    knob.Parent = track
+    local kc = Instance.new("UICorner"); kc.CornerRadius = UDim.new(1, 0); kc.Parent = knob
+
+    local hit = Instance.new("TextButton")
+    hit.BackgroundTransparency = 1
+    hit.Size = UDim2.new(1, 0, 1, 0)
+    hit.ZIndex = 5
+    hit.AutoButtonColor = false
+    hit.Text = ""
+    hit.Parent = card
+
+    local state = initialState
+    hit.MouseButton1Click:Connect(function()
+        state = not state
+        local pos = state and UDim2.new(1, -19, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+        TweenService:Create(knob, TweenInfo.new(0.15), {Position = pos}):Play()
+        track.BackgroundColor3 = state and Color3.fromRGB(24, 60, 40) or Color3.fromRGB(22, 28, 25)
+        knob.BackgroundColor3 = state and Color3.fromRGB(104, 255, 154) or Color3.fromRGB(104, 142, 120)
+        logFeed(titleText .. " " .. (state and "ON" or "OFF"))
+        if onToggle then onToggle(state) end
+    end)
+end
+
+makeToggleCard(-40, "Auto Write", true)
+makeToggleCard(-30, "Auto Submit", true)
+
+do
+    local card = Instance.new("Frame")
+    card.Name = "GlassCard"
+    card.BackgroundColor3 = Color3.fromRGB(16, 23, 20)
+    card.LayoutOrder = -25
+    card.Size = UDim2.new(1, 0, 0, 42)
+    card.Parent = codes
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 12); c.Parent = card
+    local s = Instance.new("UIStroke")
+    s.Color = Color3.fromRGB(104, 255, 154)
+    s.Thickness = 1
+    s.Transparency = 0.55
+    s.Parent = card
+
+    local lbl = Instance.new("TextLabel")
+    lbl.BackgroundTransparency = 1
+    lbl.Position = UDim2.new(0, 12, 0, 0)
+    lbl.Size = UDim2.new(1, -115, 1, 0)
+    lbl.Font = Enum.Font.GothamSemibold
+    lbl.Text = "Words per code"
+    lbl.TextColor3 = Color3.fromRGB(234, 255, 242)
+    lbl.TextSize = 12
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = card
+
+    local cntFrame = Instance.new("Frame")
+    cntFrame.AnchorPoint = Vector2.new(1, 0.5)
+    cntFrame.BackgroundColor3 = Color3.fromRGB(8, 12, 10)
+    cntFrame.Position = UDim2.new(1, -12, 0.5, 0)
+    cntFrame.Size = UDim2.new(0, 90, 0, 26)
+    cntFrame.Parent = card
+    local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 8); cc.Parent = cntFrame
+
+    local txt = Instance.new("TextLabel")
+    txt.BackgroundTransparency = 1
+    txt.Position = UDim2.new(0, 28, 0, 0)
+    txt.Size = UDim2.new(0, 34, 1, 0)
+    txt.Font = Enum.Font.GothamBold
+    txt.Text = tostring(getWordCount())
+    txt.TextColor3 = Color3.fromRGB(234, 255, 242)
+    txt.TextSize = 12
+    txt.Parent = cntFrame
+
+    local minus = Instance.new("TextButton")
+    minus.BackgroundColor3 = Color3.fromRGB(22, 34, 28)
+    minus.Size = UDim2.new(0, 26, 0, 26)
+    minus.ZIndex = 6
+    minus.AutoButtonColor = false
+    minus.Font = Enum.Font.GothamBold
+    minus.Text = "-"
+    minus.TextColor3 = Color3.fromRGB(234, 255, 242)
+    minus.TextSize = 13
+    minus.Parent = cntFrame
+    local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 8); mc.Parent = minus
+
+    local plus = Instance.new("TextButton")
+    plus.BackgroundColor3 = Color3.fromRGB(22, 34, 28)
+    plus.Position = UDim2.new(0, 64, 0, 0)
+    plus.Size = UDim2.new(0, 26, 0, 26)
+    plus.ZIndex = 6
+    plus.AutoButtonColor = false
+    plus.Font = Enum.Font.GothamBold
+    plus.Text = "+"
+    plus.TextColor3 = Color3.fromRGB(234, 255, 242)
+    plus.TextSize = 13
+    plus.Parent = cntFrame
+    local pc = Instance.new("UICorner"); pc.CornerRadius = UDim.new(0, 8); pc.Parent = plus
+
+    plus.MouseButton1Click:Connect(function()
+        wordsIndex = math.min(4, wordsIndex + 1)
+        txt.Text = tostring(getWordCount())
+    end)
+    minus.MouseButton1Click:Connect(function()
+        wordsIndex = math.max(1, wordsIndex - 1)
+        txt.Text = tostring(getWordCount())
+    end)
+end
+
+makeToggleCard(-20, "Riddle Solver", riddleSolverOn, function(v) riddleSolverOn = v end)
+makeToggleCard(-15, "Spam Redeem", spamRedeemOn, function(v) spamRedeemOn = v end)
+makeToggleCard(-10, "Retype Invalid", retypeOn, function(v) retypeOn = v end)
+
+--=====================================================================
+-- TEST MESSAGE & AUTOMATION
+--=====================================================================
+local processText
+
+do
+    local testCard = Instance.new("Frame")
+    testCard.Name = "GlassCard"
+    testCard.BackgroundColor3 = Color3.fromRGB(16, 23, 20)
+    testCard.LayoutOrder = 6
+    testCard.Size = UDim2.new(1, 0, 0, 78)
+    testCard.Parent = codes
+    local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(0, 12); tc.Parent = testCard
+    local ts = Instance.new("UIStroke")
+    ts.Color = Color3.fromRGB(104, 255, 154); ts.Thickness = 1; ts.Transparency = 0.55; ts.Parent = testCard
+
+    local testTitle = Instance.new("TextLabel")
+    testTitle.BackgroundTransparency = 1
+    testTitle.Position = UDim2.new(0, 12, 0, 8)
+    testTitle.Size = UDim2.new(0, 48, 0, 18)
+    testTitle.Font = Enum.Font.GothamBold
+    testTitle.Text = "TEST"
+    testTitle.TextColor3 = Color3.fromRGB(234, 255, 242)
+    testTitle.TextSize = 12
+    testTitle.TextXAlignment = Enum.TextXAlignment.Left
+    testTitle.Parent = testCard
+
+    local testSent = Instance.new("TextLabel")
+    testSent.BackgroundTransparency = 1
+    testSent.Position = UDim2.new(0, 64, 0, 8)
+    testSent.Size = UDim2.new(1, -76, 0, 18)
+    testSent.Font = Enum.Font.Code
+    testSent.Text = "sent: -"
+    testSent.TextColor3 = Color3.fromRGB(168, 201, 182)
+    testSent.TextSize = 11
+    testSent.TextXAlignment = Enum.TextXAlignment.Left
+    testSent.Parent = testCard
+
+    local testBox = Instance.new("TextBox")
+    testBox.BackgroundColor3 = Color3.fromRGB(8, 12, 10)
+    testBox.BorderSizePixel = 0
+    testBox.Position = UDim2.new(0, 10, 0, 36)
+    testBox.Size = UDim2.new(1, -82, 0, 32)
+    testBox.Font = Enum.Font.Code
+    testBox.Text = ""
+    testBox.TextColor3 = Color3.fromRGB(234, 255, 242)
+    testBox.TextSize = 12
+    testBox.TextXAlignment = Enum.TextXAlignment.Left
+    testBox.ClearTextOnFocus = false
+    testBox.PlaceholderColor3 = Color3.fromRGB(104, 142, 120)
+    testBox.PlaceholderText = "type msg then SEND"
+    testBox.Parent = testCard
+    local tbc = Instance.new("UICorner"); tbc.CornerRadius = UDim.new(0, 8); tbc.Parent = testBox
+
+    local sendBtn = Instance.new("TextButton")
+    sendBtn.AnchorPoint = Vector2.new(1, 0)
+    sendBtn.BackgroundColor3 = Color3.fromRGB(24, 36, 30)
+    sendBtn.Position = UDim2.new(1, -10, 0, 36)
+    sendBtn.Size = UDim2.new(0, 58, 0, 32)
+    sendBtn.ZIndex = 6
+    sendBtn.AutoButtonColor = false
+    sendBtn.Font = Enum.Font.GothamSemibold
+    sendBtn.Text = "SEND"
+    sendBtn.TextColor3 = Color3.fromRGB(104, 255, 154)
+    sendBtn.TextSize = 11
+    sendBtn.Parent = testCard
+    local sbc = Instance.new("UICorner"); sbc.CornerRadius = UDim.new(0, 8); sbc.Parent = sendBtn
+
+    sendBtn.MouseButton1Click:Connect(function()
+        if testBox.Text ~= "" then
+            testSent.Text = "sent: " .. testBox.Text
+            if processText then processText(testBox.Text) end
+            testBox.Text = ""
+        end
+    end)
+
+    makeToggleCard(8, "Anti Ragdoll", ragdollEnabled, function(v) ragdollEnabled = v end)
+    makeToggleCard(9, "Auto Buy", autoBuyEnabled, function(v) autoBuyEnabled = v end)
+end
+
+--=====================================================================
+-- SETTINGS PAGE
+--=====================================================================
+local settings = Instance.new("ScrollingFrame")
+settings.Name = "Settings"
+settings.BackgroundTransparency = 1
+settings.BorderSizePixel = 0
+settings.Size = UDim2.new(1, 0, 1, 0)
+settings.Visible = false
+settings.AutomaticCanvasSize = Enum.AutomaticSize.Y
+settings.CanvasSize = UDim2.new(0, 0, 0, 0)
+settings.ScrollBarImageColor3 = Color3.fromRGB(104, 255, 154)
+settings.ScrollBarThickness = 3
+settings.ScrollingDirection = Enum.ScrollingDirection.Y
+settings.Parent = contentFrame
+
+local settLayout = Instance.new("UIListLayout")
+settLayout.Padding = UDim.new(0, 6)
+settLayout.SortOrder = Enum.SortOrder.LayoutOrder
+settLayout.Parent = settings
+
+local infoCard = Instance.new("Frame")
+infoCard.BackgroundColor3 = Color3.fromRGB(16, 23, 20)
+infoCard.Size = UDim2.new(1, 0, 0, 56)
+infoCard.Parent = settings
+local icC = Instance.new("UICorner"); icC.CornerRadius = UDim.new(0, 12); icC.Parent = infoCard
+local icS = Instance.new("UIStroke")
+icS.Color = Color3.fromRGB(104, 255, 154); icS.Thickness = 1; icS.Transparency = 0.55; icS.Parent = infoCard
+
+local infoLbl = Instance.new("TextLabel")
+infoLbl.BackgroundTransparency = 1
+infoLbl.Position = UDim2.new(0, 12, 0, 8)
+infoLbl.Size = UDim2.new(1, -24, 1, -16)
+infoLbl.Font = Enum.Font.GothamMedium
+infoLbl.Text = "Kevin redeemer - Mobile Ready\nArraste pelo topo para mover."
+infoLbl.TextColor3 = Color3.fromRGB(234, 255, 242)
+infoLbl.TextSize = 12
+infoLbl.TextWrapped = true
+infoLbl.TextXAlignment = Enum.TextXAlignment.Left
+infoLbl.Parent = infoCard
+
+-- Tab Switching
+local function switchTab(tab)
+    if tab == "main" then
+        codes.Visible = true
+        settings.Visible = false
+        mainTab.BackgroundTransparency = 0.80
+        settingsTab.BackgroundTransparency = 1
+        mainTab.TextColor3 = Color3.fromRGB(234, 255, 242)
+        settingsTab.TextColor3 = Color3.fromRGB(168, 201, 182)
+    else
+        codes.Visible = false
+        settings.Visible = true
+        mainTab.BackgroundTransparency = 1
+        settingsTab.BackgroundTransparency = 0.80
+        mainTab.TextColor3 = Color3.fromRGB(168, 201, 182)
+        settingsTab.TextColor3 = Color3.fromRGB(234, 255, 242)
+    end
+end
+
+mainTab.MouseButton1Click:Connect(function() switchTab("main") end)
+settingsTab.MouseButton1Click:Connect(function() switchTab("settings") end)
+
+--=====================================================================
+-- DRAG & MINIMIZE
+--=====================================================================
+do
+    local dragging, dragStart, startPos
+    dragHandle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = G.KevinRedeemer.Position
+            local c
+            c = input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                    if c then c:Disconnect() end
+                end
+            end)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local d = input.Position - dragStart
+            G.KevinRedeemer.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+        end
+    end)
+
+    local minimized = false
+    minimizeBtn.MouseButton1Click:Connect(function()
+        minimized = not minimized
+        TweenService:Create(G.KevinRedeemer, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+            Size = minimized and UDim2.new(0, 330, 0, 54) or UDim2.new(0, 330, 0, 420)
+        }):Play()
+        windowBody.Visible = not minimized
+    end)
+end
+
+--=====================================================================
+-- REDEEMER LOGIC
+--=====================================================================
+local function setRunning(value)
+    running = value
+    if running then
+        waitingLbl.Text = "waiting for codes..."
+        waitingLbl.TextColor3 = Color3.fromRGB(104, 255, 154)
+    else
+        waitingLbl.Text = "waiting for codes..."
+        waitingLbl.TextColor3 = Color3.fromRGB(104, 142, 120)
+    end
+end
+
+local function isOurGui(instance)
+    local p = instance
+    for _ = 1, 10 do
+        if not p then break end
+        if p.Name == "kevin_redeemer_ui" then return true end
+        p = p.Parent
+    end
+    return false
+end
+
+local function isVisibleChain(inst)
+    local current = inst
+    while current do
+        if current:IsA("GuiObject") and not current.Visible then return false end
+        if current:IsA("ScreenGui") then return current.Enabled end
+        current = current.Parent
+    end
+    return true
+end
+
+local function findAllTextBoxes(pg)
+    local boxes = {}
+    for _, g in ipairs(pg:GetChildren()) do
+        if g:IsA("ScreenGui") and g.Enabled and not isOurGui(g) then
+            for _, d in ipairs(g:GetDescendants()) do
+                if d:IsA("TextBox") and not isOurGui(d) then
+                    boxes[#boxes + 1] = d
+                end
+            end
+        end
+    end
+    return boxes
+end
+
+local function findCodeButtons(pg)
+    local btns = {}
+    for _, g in ipairs(pg:GetChildren()) do
+        if g:IsA("ScreenGui") and g.Enabled and not isOurGui(g) then
+            for _, d in ipairs(g:GetDescendants()) do
+                if (d:IsA("TextButton") or d:IsA("ImageButton")) and not isOurGui(d) then
+                    local n = d.Name:lower()
+                    local pn = (d.Parent and d.Parent.Name or ""):lower()
+                    if (n:find("code") or n:find("redeem") or pn:find("code") or pn:find("redeem"))
+                        and isVisibleChain(d) then
+                        btns[#btns + 1] = d
+                    end
+                end
+            end
+        end
+    end
+    return btns
+end
+
+local function clickButton(btn)
+    if not btn then return false end
+    pcall(function() btn.MouseButton1Click:Fire() end)
+    pcall(function() btn.Activated:Fire() end)
+    if type(firesignal) == "function" then
+        pcall(firesignal, btn.MouseButton1Click)
+        pcall(firesignal, btn.Activated)
+    end
+    if type(getconnections) == "function" then
+        local ok, cs = pcall(getconnections, btn.MouseButton1Click)
+        if ok and type(cs) == "table" then
+            for _, c in ipairs(cs) do pcall(function() c:Fire() end) end
+        end
+    end
+    return true
+end
+
+local function fireBoxFocusLost(box)
+    if not box then return end
+    if type(firesignal) == "function" then
+        pcall(firesignal, box.FocusLost, true)
+    end
+end
+
+local function typeAndSubmitCode(code)
+    local pg = playerGui
+    if not pg then return false end
+
+    local codesGui = pg:FindFirstChild("Codes")
+    if codesGui then
+        if codesGui:IsA("ScreenGui") then codesGui.Enabled = true end
+        local codesFrame = codesGui:FindFirstChild("Codes") or codesGui
+        if codesFrame then
+            if codesFrame:IsA("GuiObject") then codesFrame.Visible = true end
+            local cur = codesFrame
+            while cur and cur ~= codesGui do
+                if cur:IsA("GuiObject") then cur.Visible = true end
+                cur = cur.Parent
+            end
+            local box = nil
+            for _, d in ipairs(codesFrame:GetDescendants()) do
+                if d:IsA("TextBox") and not isOurGui(d) then box = d; break end
+            end
+            local submitBtn = nil
+            for _, d in ipairs(codesFrame:GetDescendants()) do
+                if (d:IsA("TextButton") or d:IsA("ImageButton")) and not isOurGui(d) then
+                    local n = d.Name:lower()
+                    local txt = ""
+                    pcall(function() txt = d.Text:lower() end)
+                    if n:find("submit") or txt:find("submit") or n:find("redeem")
+                        or txt:find("redeem") or n:find("claim") or txt:find("confirm") then
+                        submitBtn = d; break
+                    end
+                end
+            end
+            if box then
+                pcall(function() box.Text = code end)
+                task.wait(0.1)
+                if submitBtn then clickButton(submitBtn) else fireBoxFocusLost(box) end
+                _lastBox = box
+                return true, "Codes UI", box
+            end
+        end
+    end
+
+    for _, btn in ipairs(findCodeButtons(pg)) do
+        clickButton(btn); task.wait(0.05)
+    end
+    task.wait(0.2)
+
+    local box = nil
+    local deadline = os.clock() + 2
+    while os.clock() < deadline do
+        local allBoxes = findAllTextBoxes(pg)
+        for _, d in ipairs(allBoxes) do
+            if isVisibleChain(d) then
+                local n = d.Name:lower()
+                if n:find("code") or n:find("redeem") or n:find("input") or n:find("enter") then
+                    box = d; break
+                end
+            end
+        end
+        if not box then
+            for _, d in ipairs(allBoxes) do
+                if isVisibleChain(d) then box = d; break end
+            end
+        end
+        if box then break end
+        task.wait(0.1)
+    end
+    if not box then return false end
+
+    pcall(function() box.Text = code end)
+    task.wait(0.1)
+
+    local redeemBtn = nil
+    local names = {"submit","redeem","claim","confirm","enter","send","apply","ok","use","go","check"}
+    local p = box.Parent
+    for _ = 1, 8 do
+        if not p then break end
+        for _, d in ipairs(p:GetDescendants()) do
+            if (d:IsA("TextButton") or d:IsA("ImageButton")) and not isOurGui(d) and d ~= box then
+                local n = d.Name:lower()
+                local txt = ""
+                pcall(function() txt = d.Text:lower() end)
+                for _, sn in ipairs(names) do
+                    if n:find(sn) or txt:find(sn) then
+                        if isVisibleChain(d) then redeemBtn = d; break end
+                    end
+                end
+                if redeemBtn then break end
+            end
+        end
+        if redeemBtn then break end
+        p = p.Parent
+    end
+
+    if redeemBtn then clickButton(redeemBtn) else fireBoxFocusLost(box) end
+    _lastBox = box
+    return true
+end
+
+local function clearBoxText(box)
+    if not box or not box.Parent then
+        local all = findAllTextBoxes(playerGui)
+        for _, b in ipairs(all) do
+            if isVisibleChain(b) then box = b; break end
+        end
+    end
+    if box then pcall(function() box.Text = "" end) end
+end
+
+local function submitCapturedCode(code)
+    if not code or code == "" then return end
+    if _seen[code] then return end
+    if _submitting then return end
+
+    _seen[code] = true
+    task.delay(3, function() _seen[code] = nil end)
+
+    _submitting = true
+    _redeemStatus       = "redeeming"
+    _redeemPendingCode  = code
+    _redeemOriginalCode = code
+    _redeemStartTime    = os.clock()
+    waitingLbl.Text = "Redeeming: " .. code
+    waitingLbl.TextColor3 = Color3.fromRGB(104, 255, 154)
+
+    local _, _, usedBox = typeAndSubmitCode(code)
+    _submitting = false
+    if usedBox then _lastBox = usedBox end
+
+    setRunning(false)
+
+    task.spawn(function()
+        local startTime = _redeemStartTime
+        task.wait(5)
+        if _redeemStatus == "redeeming" and _redeemStartTime == startTime then
+            waitingLbl.Text = "waiting for codes..."
+            waitingLbl.TextColor3 = Color3.fromRGB(104, 142, 120)
+            _redeemStatus       = nil
+            _redeemPendingCode  = nil
+            _redeemOriginalCode = nil
+        end
+    end)
+
+    task.wait(0.4)
+    if _lastBox then clearBoxText(_lastBox) end
+end
+
+local function captureWord(word)
+    if not word or word == "" then return end
+    _capturedParts[#_capturedParts + 1] = word
+
+    local currentCode = table.concat(_capturedParts)
+    waitingLbl.Text = "Code: " .. currentCode
+    waitingLbl.TextColor3 = Color3.fromRGB(234, 255, 242)
+
+    if spamRedeemOn then
+        submitCapturedCode(currentCode)
+    elseif #_capturedParts >= getWordCount() then
+        _capturedParts = {}
+        submitCapturedCode(currentCode)
+    end
+end
+
+local TRIGGERS = {"use code", "code is"}
+local function detectTrigger(text)
+    local lower = text:lower()
+    for _, trig in ipairs(TRIGGERS) do
+        local s, e = lower:find(trig, 1, true)
+        if s then return true, text:sub(e + 1) end
+    end
+    return false, text
+end
+
+local function checkRedeemResponse(text)
+    if _redeemStatus ~= "redeeming" then return false end
+    local lower = text:lower()
+    for _, p in ipairs(SUCCESS_PATTERNS) do
+        if lower:find(p, 1, true) then
+            _redeemStatus = "success"
+            waitingLbl.Text = "Success Redeem!"
+            waitingLbl.TextColor3 = Color3.fromRGB(104, 255, 154)
+            logFeed("Success: " .. tostring(_redeemOriginalCode))
+            _redeemPendingCode  = nil
+            _redeemOriginalCode = nil
+            return true
+        end
+    end
+    for _, p in ipairs(FAIL_PATTERNS) do
+        if lower:find(p, 1, true) then
+            _redeemStatus = "failed"
+            waitingLbl.Text = "Failed: " .. (_redeemOriginalCode or "")
+            waitingLbl.TextColor3 = Color3.fromRGB(255, 100, 100)
+            logFeed("Failed: " .. tostring(_redeemOriginalCode))
+            _redeemPendingCode  = nil
+            _redeemOriginalCode = nil
+            return true
+        end
+    end
+    return false
+end
+
+processText = function(text)
+    if not text or text == "" then return end
+    if checkRedeemResponse(text) then return end
+
+    local triggered, remainder = detectTrigger(text)
+    if triggered then
+        _redeemStatus       = nil
+        _redeemPendingCode  = nil
+        _redeemOriginalCode = nil
+        if autoOn and not running then setRunning(true) end
+        if not running then return end
+        if _lastBox then clearBoxText(_lastBox) end
+        _capturedParts = {}
+        for word in remainder:gmatch("[%w_]+") do captureWord(word) end
+    else
+        if not running then return end
+        for word in text:gmatch("[%w_]+") do captureWord(word) end
+    end
+end
+
+local function stripRich(t)
+    if type(t) ~= "string" then return tostring(t) end
+    return (t:gsub("<[^>]->", ""))
+end
+
+local function resolveNotifyRemote()
+    if _G.PhiNotifyRemote then return _G.PhiNotifyRemote end
+    local ok, Net = pcall(function()
+        local packages = ReplicatedStorage:FindFirstChild("Packages")
+        if not packages then return nil end
+        return packages:FindFirstChild("Net")
+    end)
+    if not ok or not Net then return nil end
+    local getinfo = debug and (debug.getinfo or debug.info)
+    if type(getgc) == "function" and type(getinfo) == "function" and type(getconnections) == "function" then
+        for _, d in ipairs(Net:GetDescendants()) do
+            if d:IsA("RemoteEvent") then
+                local ok2, cs = pcall(getconnections, d.OnClientEvent)
+                if ok2 and type(cs) == "table" then
+                    for _, c in ipairs(cs) do
+                        local f, fn = pcall(function() return c.Function end)
+                        if f and type(fn) == "function" then
+                            local i, info = pcall(getinfo, fn)
+                            if i and info and tostring(info.short_src or info.source or ""):find("NotificationController", 1, true) then
+                                return d
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+--=====================================================================
+-- AUTO BUY / ANCHOR / ANTI-RAGDOLL
+--=====================================================================
+do
+    local function isBuyPrompt(prompt)
+        if not prompt then return false end
+        local text = (tostring(prompt.Name) .. " " .. tostring(prompt.ActionText) .. " " .. tostring(prompt.ObjectText)):lower()
+        for _, kw in ipairs({"buy", "purchase", "claim", "steal", "collect"}) do
+            if text:find(kw, 1, true) then return true end
+        end
+        return false
+    end
+
+    local function getPromptPos(prompt)
+        if not prompt then return nil end
+        local p = prompt.Parent
+        if not p then return nil end
+        if p:IsA("Attachment") then return p.WorldPosition end
+        if p:IsA("BasePart") then return p.Position end
+        local model = p:FindFirstAncestorOfClass("Model")
+        if model then
+            local part = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+            if part then return part.Position end
+        end
+        return nil
+    end
+
+    local function fireBuyPrompt(prompt)
+        if not (prompt and prompt.Parent and prompt.Enabled) then return false end
+        if type(fireproximityprompt) == "function" then
+            return pcall(fireproximityprompt, prompt)
+        end
+        return pcall(function()
+            prompt:InputHoldBegin()
+            task.wait(math.max(prompt.HoldDuration or 0, 0.05) + 0.05)
+            prompt:InputHoldEnd()
+        end)
+    end
+
+    Workspace.DescendantAdded:Connect(function(d)
+        if d:IsA("ProximityPrompt") then autoBuyPrompts[d] = true end
+    end)
+    Workspace.DescendantRemoving:Connect(function(d)
+        autoBuyPrompts[d] = nil
+    end)
+    task.defer(function()
+        pcall(function()
+            for _, d in ipairs(Workspace:GetDescendants()) do
+                if d:IsA("ProximityPrompt") then autoBuyPrompts[d] = true end
+            end
+        end)
+    end)
+
+    RunService.Heartbeat:Connect(function(dt)
+        if not autoBuyEnabled then return end
+        autoBuyAccum = autoBuyAccum + dt
+        if autoBuyAccum < 0.2 then return end
+        autoBuyAccum = 0
+        local char = player.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        local best, bestDist = nil, math.huge
+        for prompt in pairs(autoBuyPrompts) do
+            pcall(function()
+                if prompt.Parent and prompt.Enabled and isBuyPrompt(prompt) then
+                    local pos = getPromptPos(prompt)
+                    if pos then
+                        local dist = (root.Position - pos).Magnitude
+                        if dist < bestDist then
+                            bestDist = dist
+                            best = prompt
+                        end
+                    end
+                end
+            end)
+        end
+        if not best then return end
+        local maxDist = (best.MaxActivationDistance or 10) + 2
+        if bestDist > maxDist then return end
+        if best ~= autoBuyLastFired or os.clock() - autoBuyLastFiredTime >= 1.2 then
+            autoBuyLastFired = best
+            autoBuyLastFiredTime = os.clock()
+            task.spawn(function() fireBuyPrompt(best) end)
+        end
+    end)
+
+    RunService.Heartbeat:Connect(function(dt)
+        if not anchorEnabled then return end
+        anchorAccum = anchorAccum + dt
+        if anchorAccum < 0.1 then return end
+        anchorAccum = 0
+        local char = player.Character
+        if not char then return end
+        for _, part in ipairs(char:GetDescendants()) do
+            pcall(function()
+                if part:IsA("BasePart") and not part.Anchored then
+                    part.Anchored = true
+                end
+            end)
+        end
+    end)
+
+    local function runAntiRagdoll()
+        local char = player.Character
+        if not char then return end
+        local hum  = char:FindFirstChildOfClass("Humanoid")
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if not hum or not root then return end
+
+        local state = hum:GetState()
+        local ragdolled = state == Enum.HumanoidStateType.Physics
+            or state == Enum.HumanoidStateType.Ragdoll
+            or state == Enum.HumanoidStateType.FallingDown
+
+        if not ragdolled then
+            local endTime = player:GetAttribute("RagdollEndTime")
+            if endTime then
+                local ok, now = pcall(function() return Workspace:GetServerTimeNow() end)
+                if ok and now and (endTime - now) > 0 then ragdolled = true end
+            end
+        end
+        if not ragdolled then return end
+
+        for _, v in ipairs(char:GetDescendants()) do
+            pcall(function()
+                if v:IsA("BallSocketConstraint")
+                    or (v:IsA("Attachment") and v.Name:find("RagdollAttachment")) then
+                    v:Destroy()
+                end
+            end)
+        end
+        pcall(function()
+            player:SetAttribute("RagdollEndTime", Workspace:GetServerTimeNow())
+        end)
+        if hum.Health > 0 then
+            pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
+        end
+        pcall(function()
+            root.Anchored = false
+            root.AssemblyLinearVelocity  = Vector3.new(0, 0, 0)
+            root.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+            root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, math.rad(root.Orientation.Y), 0)
+        end)
+        pcall(function()
+            local cam = Workspace.CurrentCamera
+            if cam and cam.CameraSubject ~= hum then cam.CameraSubject = hum end
+        end)
+    end
+
+    RunService.RenderStepped:Connect(function()
+        if not ragdollEnabled then return end
+        pcall(runAntiRagdoll)
+    end)
+end
+
+--=====================================================================
+-- NOTIFICATION REMOTE LISTENER
+--=====================================================================
+local listenConnection = nil
+local notifyRemote = resolveNotifyRemote()
+if notifyRemote then
+    listenConnection = notifyRemote.OnClientEvent:Connect(function(...)
+        local text = stripRich(tostring((...) or ""))
+        text = text:match("^%s*(.-)%s*$") or ""
+        if text == "" then return end
+        pcall(processText, text)
+    end)
+end
+
+--=====================================================================
+-- MOUNT
+--=====================================================================
+G.kevin_redeemer_ui.Parent = parent
+setRunning(autoOn)
